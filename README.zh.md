@@ -23,7 +23,7 @@ DeepSeek Harness 允许在同一个会话里混用模型。只接受文字的模
 
 - **不转换、插件不发 HTTP 请求。** 图片始终留在宿主里：插件把附件引用交给 LLM 服务，由选中的读图 provider 发送。图片是否离开本机，取决于该 provider 的部署位置。
 - **需要才读。** 模型不调用工具就不会读图，问题也是模型自己的 `purpose`，而不是固定的"描述这张图"。
-- **只对纯文本模型生效。** 会话模型声明了 `image` 输入时，`ask_image` 消失，内置 `read_image` 回来。
+- **只对纯文本模型生效，且严格互斥。** 会话模型声明了 `image` 输入时，`ask_image` 不提供，内置 `read_image` 回来；纯文本模型拿到 `ask_image`、永远拿不到 `read_image`。同一模型上两个工具不会同时出现。
 - **多一次往返。** 读图是一次额外的模型调用、一次额外的工具往返，费用记在读图 provider 上。
 
 ## 环境要求
@@ -106,13 +106,19 @@ tarball 安装没有这个问题：实体副本落在 profile 的 `node_modules`
 
 ## 只对纯文本模型生效
 
-插件在每次组装系统提示时判断当前会话模型：
+`ask_image` 与内置 `read_image` 对任何模型都互斥：同一模型同一时刻只能看到其中一个，由当前模型逐步决定。
 
-- `inputModalities` 非空且不含 `image`：判定为纯文本。保留 `ask_image`，隐藏内置 `read_image`，并把用法段落填进系统提示。
-- `inputModalities` 包含 `image`：判定为能看图。隐藏 `ask_image`，段落保持为空。
+- `inputModalities` 非空且不含 `image`：判定为纯文本。看到 `ask_image`（永远看不到 `read_image`），并把用法段落填进系统提示。
+- `inputModalities` 包含 `image`：判定为能看图。看到内置 `read_image`（永远看不到 `ask_image`），段落保持为空。
 - 声明缺失、为空或查询失败：按"能看图"处理，不提供 `ask_image`——没有声明的模型不假定它需要这个工具。
 
-当前路由按"pending 选择 → 会话请求头 → 部署默认模型"的顺序取第一个可用值。同一个 `provider/model` 的判定会缓存，收到 `llm/adapters-updated` 后清空，所以切模型后下一次组装就按新路由判断。工具注册是全局的；真正的可见性由装配时的过滤和 `tools.guard` 决定，guard 只在已经判定该 agent 不是纯文本模型时拒绝 `ask_image`。
+互斥是如何保证的：
+
+- `ask_image` 注册时带一个 `when` 条件。内核在每步用该步捕获的 `modelSelection` 求值，条件与装配用同一次能力查询回答。工具的存续因此跟随模型切换、无需反复注册——过滤装配好的工具表行不通，因为内核在装配瀑布返回后会用自己收集的工具表重建工具列表。
+- `read_image` 是内核全局工具，插件无法给它挂 `when` 条件，所以按 agent 用作用域 `tools.restrict({ deny: [...] })` 隐藏。该限制跟随 agent 的模型：agent 以纯文本路由创建时应用，每次 `model/selection` 事件翻转。两侧共享同一个能力缓存，互斥永远不会自相矛盾。
+- `tools.guard` 保留作为最后防线：在纯文本模型下决定的一次调用，可能在模型切换后、执行前仍留在队列里，guard 会拒绝它，而不是浪费一次读图请求。
+
+当前路由按"pending 选择 → 会话请求头 → agent 选项 → 部署默认模型"的顺序取第一个可用值。同一个 `provider/model` 的判定会缓存，收到 `llm/adapters-updated` 后清空，所以切模型后下一步就按新路由判断。
 
 ## 读图模型怎么选
 
@@ -164,7 +170,7 @@ tarball 安装没有这个问题：实体副本落在 profile 的 `node_modules`
 - 一次只读一张图；`image` 选择器基于会话可见消息，错误提示最多列出最近 20 张的标签。
 - `path` 读图依赖宿主的 `fs` 与 `attachments` 服务；两者都缺失时工具返回一句可读错误，其它功能不受影响（插件不在 `inject` 里声明它们，仍能挂在精简 profile 上）。
 - 设置页的下拉只列声明图片输入的模型；模态未知的模型不会出现在列表里，但可以直接写进配置，`fixed` 模式仍会使用。
-- 纯文本模型下，`read_image` 按工具名隐藏；若别的插件也注册了同名工具，会被一起隐藏。
+- 纯文本模型下，`read_image` 按 agent 隐藏：因为内核工具挂不了 `when` 条件，隐藏用的是作用域 `tools.restrict`，并跟随 `model/selection` 事件维护；别的插件注册同名 `read_image` 也会被同样隐藏。
 
 ## 开发
 

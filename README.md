@@ -35,8 +35,10 @@ that declares image input, and returns its answer as text.
   provider runs.
 - **Ask only when needed.** No image is read unless the model calls the tool, and the
   question is the model's own `purpose`, not a fixed "describe this image".
-- **Works only for text-only models.** When the session model declares `image` input,
-  `ask_image` disappears and the built-in `read_image` comes back.
+- **Works only for text-only models, strictly.** When the session model declares
+  `image` input, `ask_image` is not offered and the built-in `read_image` comes
+  back; a text-only model gets `ask_image` and never `read_image`. The two never
+  appear together for the same model.
 - **One extra round trip.** Reading a picture is one more model call with one more
   tool round trip, billed to the reader provider.
 
@@ -148,22 +150,39 @@ truncated.
 
 ## Only for text-only models
 
-At every system-prompt assembly the plugin decides about the session model:
+`ask_image` and the built-in `read_image` are mutually exclusive for any given
+model: exactly one of them is ever visible, decided per step by the current model.
 
-- `inputModalities` present and without `image`: text-only. `ask_image` is kept, the
-  built-in `read_image` is hidden, and the usage paragraph is filled into the system
-  prompt.
-- `inputModalities` includes `image`: can see images. `ask_image` is hidden, the
-  paragraph stays empty.
-- Declaration missing, empty, or the lookup failed: treated as able to see images, so
-  `ask_image` is not offered — a model with no declaration is not assumed to need it.
+- A model whose `inputModalities` are present and do not include `image` is
+  text-only. It sees `ask_image` (and never `read_image`), and the usage paragraph
+  is filled into the system prompt.
+- A model whose `inputModalities` include `image` can see images. It sees the
+  built-in `read_image` (and never `ask_image`), and the paragraph stays empty.
+- A declaration that is missing, empty, or whose lookup failed is treated as able
+  to see images, so `ask_image` is not offered — a model with no declaration is not
+  assumed to need it.
 
-The current route is the first available of: pending selection → session request header
-→ deployment default. The verdict for a given `provider/model` is cached and cleared on
-`llm/adapters-updated`, so switching models takes effect at the next assembly. Tool
-registration is global; real visibility is decided by the assembly filter and
-`tools.guard`, which rejects `ask_image` only when the agent was already judged not to
-be text-only.
+How the exclusion is enforced:
+
+- `ask_image` is registered with a `when` condition. The kernel evaluates it on
+  every step with that step's captured `modelSelection`, and the condition answers
+  from the same capability lookup the assembly uses. The tool's presence therefore
+  follows model switches with no registration churn — filtering an assembled tool
+  table would not work, because the kernel rebuilds the tool list from its own
+  collection after the assembly waterfall returns.
+- `read_image` is a kernel-global tool this plugin cannot attach a condition to,
+  so it is hidden per agent with a scoped `tools.restrict({ deny: [...] })`. The
+  restriction tracks the agent's model: it is applied when the agent is created
+  with a text-only route and flipped on every `model/selection` event. Both halves
+  share one capability cache, so the exclusion can never disagree with itself.
+- `tools.guard` stays as the last line of defense: a call decided under a text-only
+  model can still be queued when the model switches before it executes, and the
+  guard denies it instead of spending a reader request.
+
+The current route is the first available of: pending selection → session request
+header → agent options → deployment default. The verdict for a given
+`provider/model` is cached and cleared on `llm/adapters-updated`, so switching
+models takes effect at the next step.
 
 ## How the reader is chosen
 
@@ -243,8 +262,10 @@ so the model does not need to understand internal error codes.
 - The settings page's dropdown lists only models that declare image input; a model with
   unknown modality is not listed but can still be written into the config and used in
   `fixed` mode.
-- `read_image` is hidden by tool name while the step's model is text-only. A tool with
-  that name registered by another plugin would be hidden as well.
+- `read_image` is hidden per agent while the agent's model is text-only. Because
+  the kernel tool cannot carry a `when` condition, the hide is a scoped
+  `tools.restrict` tracked across `model/selection` events; a tool named
+  `read_image` registered by another plugin would be hidden the same way.
 
 ## Development
 

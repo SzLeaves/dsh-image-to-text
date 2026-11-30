@@ -1,8 +1,11 @@
-// 保证 ask_image 与提示段只出现在纯文本模型上，路由判定按 pending→请求头→默认模型，且有缓存和 guard 兜底。
+// 保证 ask_image 的 when 条件与提示段只作用于纯文本模型：路由判定按
+// pending→请求头→创建路由→默认模型，能力判定共享缓存且有 guard 兜底。
+// 工具表本身不再被瀑布改写（内核从自己的集合重建工具表），所以这里断言
+// 的是提示段文本的填充与 askImageWhen 的布尔判定，而不是 result.tools。
 import test, { beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { __routeCacheClear, installVisibility, recentDecisions, SECTION_NAME } from '../lib/visibility.js'
+import { __routeCacheClear, askImageWhen, installVisibility, recentDecisions, SECTION_NAME } from '../lib/visibility.js'
 
 beforeEach(() => {
   __routeCacheClear()
@@ -116,7 +119,7 @@ test('install registers the placeholder section once, at TOOL_READ + 1, with emp
   assert.equal(state.orderFor, 'TOOL_READ')
 })
 
-test('a text-only model keeps ask_image, loses read_image, and receives the section text', async () => {
+test('a text-only model receives the section text and the tool table is left untouched', async () => {
   const { state } = setup()
   const agent = headerAgent('text-model')
   const assembly = makeAssembly()
@@ -124,7 +127,8 @@ test('a text-only model keeps ask_image, loses read_image, and receives the sect
   const result = await assemble({ state }, assembly, { agent })
 
   assert.notEqual(result, assembly)
-  assert.deepEqual(result.tools.map(tool => tool.name), ['ask_image', 'bash'])
+  assert.equal(result.tools, assembly.tools, 'the waterfall never rewrites the tool table')
+  assert.deepEqual(result.tools.map(tool => tool.name), ['read_image', 'ask_image', 'bash'])
   assert.equal(result.sections[0].text, 'SECTION BODY')
   assert.equal(result.sections[1].text, 'keep me')
 
@@ -133,17 +137,17 @@ test('a text-only model keeps ask_image, loses read_image, and receives the sect
   assert.deepEqual(state.resolveCalls, [['provider', 'text-model']])
 })
 
-test('an image-capable model loses ask_image and keeps the section empty', async () => {
+test('an image-capable model leaves the section empty and the assembly untouched', async () => {
   const { state } = setup()
   const agent = headerAgent('vision-model')
   const assembly = makeAssembly()
 
   const result = await assemble({ state }, assembly, { agent })
 
-  assert.notEqual(result, assembly)
-  assert.deepEqual(result.tools.map(tool => tool.name), ['read_image', 'bash'])
+  assert.equal(result, assembly, 'no rewrite happens when the model sees images')
   assert.equal(result.sections[0].text, '')
   assert.equal(assembly.sections[0].text, '')
+  assert.deepEqual(state.resolveCalls, [['provider', 'vision-model']])
 })
 
 test('unknown or empty modalities are treated as image capable, not text only', async () => {
@@ -156,7 +160,7 @@ test('unknown or empty modalities are treated as image capable, not text only', 
     const assembly = makeAssembly()
 
     const result = await assemble({ state }, assembly, { agent })
-    assert.deepEqual(result.tools.map(tool => tool.name), ['read_image', 'bash'])
+    assert.equal(result, assembly)
     assert.equal(result.sections[0].text, '')
   }
 })
@@ -187,7 +191,6 @@ test('the pending model selection wins over the session request header', async (
 
   assert.deepEqual(state.resolveCalls, [['provider', 'text-model']])
   assert.equal(result.sections[0].text, 'SECTION BODY')
-  assert.ok(result.tools.some(tool => tool.name === 'ask_image'))
 })
 
 test('the route recorded during assembly wins over the session sources', async () => {
@@ -207,7 +210,6 @@ test('the route recorded during assembly wins over the session sources', async (
   }))
 
   assert.deepEqual(state.resolveCalls, [['provider', 'text-model']])
-  assert.deepEqual(result.tools.map(tool => tool.name), ['ask_image', 'bash'])
   assert.equal(result.sections[0].text, 'SECTION BODY')
 })
 
@@ -221,7 +223,6 @@ test('the agent creation route is used before the deployment default', async () 
   const result = await assemble({ state }, makeAssembly(), { agent })
 
   assert.deepEqual(state.resolveCalls, [['provider', 'text-model']], 'the subagent route wins over the deployment default')
-  assert.ok(result.tools.some(tool => tool.name === 'ask_image'))
   assert.equal(result.sections[0].text, 'SECTION BODY')
 })
 
@@ -234,12 +235,13 @@ test('the request header wins over the agent creation route', async () => {
   }
   const agent = headerAgent('vision-model', { session: { id: 's3' } })
   agent.options = { provider: 'provider', model: 'text-model' }
+  const assembly = makeAssembly()
 
-  const result = await assemble({ state }, makeAssembly(), { agent })
+  const result = await assemble({ state }, assembly, { agent })
 
   assert.deepEqual(state.resolveCalls, [['provider', 'vision-model']])
-  assert.ok(!result.tools.some(tool => tool.name === 'ask_image'))
-  assert.ok(result.tools.some(tool => tool.name === 'read_image'))
+  assert.equal(result, assembly, 'a vision route means no rewrite at all')
+  assert.equal(result.sections[0].text, '')
 })
 
 test('a failure below next() propagates and leaves the guard undecided', async () => {
@@ -284,7 +286,6 @@ test('the deployment default is used when the session has neither pending nor he
 
   assert.deepEqual(state.resolveCalls, [['provider', 'text-model']])
   assert.equal(result.sections[0].text, 'SECTION BODY')
-  assert.ok(result.tools.some(tool => tool.name === 'ask_image'))
 })
 
 test('the same route is resolved once and reused', async () => {
@@ -310,20 +311,7 @@ test('the decision reads prepareCall when the host exposes it', async () => {
 
   assert.deepEqual(state.prepareCalls, [{ provider: 'provider', model: 'text-model' }])
   assert.deepEqual(state.resolveCalls, [], 'the bridged resolver is never the source')
-  assert.deepEqual(result.tools.map(tool => tool.name), ['ask_image', 'bash'])
   assert.equal(result.sections[0].text, 'SECTION BODY')
-})
-
-test('a non-array tool table is left untouched but reported', async () => {
-  const { state } = setup()
-  const agent = headerAgent('text-model')
-  const tools = new Map([['ask_image', {}]])
-  const assembly = { ...makeAssembly(), tools }
-
-  const result = await assemble({ state }, assembly, { agent })
-
-  assert.equal(result.tools, tools)
-  assert.ok(state.warnings.some(message => /not an array/.test(message)))
 })
 
 test('llm/adapters-updated clears the route cache', async () => {
@@ -376,4 +364,108 @@ test('the last dispose drops cached decisions', async () => {
 
   for (const dispose of liveDisposers.splice(0)) dispose()
   assert.deepEqual(recentDecisions(), [])
+})
+
+// ---- askImageWhen：工具表可见性的布尔判定（内核按 step 的 modelSelection 调用）----
+
+function whenHost({ prepare, resolve, noLlm = false } = {}) {
+  const state = { prepareCalls: [], resolveCalls: [] }
+  const ctx = {
+    get: () => undefined,
+    logger: () => ({ warn() {} }),
+    ...(noLlm ? {} : {
+      llm: {
+        ...(prepare === undefined ? {} : {
+          async prepareCall(config) {
+            state.prepareCalls.push(config)
+            return { inputModalities: prepare(config.provider, config.model) }
+          },
+        }),
+        async resolveModelInfo(provider, model) {
+          state.resolveCalls.push([provider, model])
+          if (resolve !== undefined) return resolve(provider, model)
+          return { provider, id: model, inputModalities: ['text'] }
+        },
+      },
+    }),
+  }
+  return { ctx, state }
+}
+
+function conditionFor(host) {
+  const condition = askImageWhen(host.ctx)
+  assert.equal(typeof condition, 'function')
+  return condition
+}
+
+test('askImageWhen answers true for a text-only model via prepareCall', async () => {
+  const host = whenHost({ prepare: () => ['text'] })
+  const condition = conditionFor(host)
+
+  assert.equal(await condition({ modelSelection: { provider: 'p', model: 'text-model' } }), true)
+  assert.deepEqual(host.state.prepareCalls, [{ provider: 'p', model: 'text-model' }])
+})
+
+test('askImageWhen answers true for a model whose modalities omit image', async () => {
+  const host = whenHost({ prepare: () => ['text', 'code'] })
+  const condition = conditionFor(host)
+
+  assert.equal(await condition({ modelSelection: { provider: 'p', model: 'code-model' } }), true)
+})
+
+test('askImageWhen answers false for a multimodal model', async () => {
+  const host = whenHost({ prepare: () => ['text', 'image'] })
+  const condition = conditionFor(host)
+
+  assert.equal(await condition({ modelSelection: { provider: 'p', model: 'vision-model' } }), false)
+})
+
+test('askImageWhen answers false for unknown or missing modalities', async () => {
+  for (const modalities of [undefined, []]) {
+    const host = whenHost({ prepare: () => modalities })
+    const condition = conditionFor(host)
+
+    assert.equal(await condition({ modelSelection: { provider: 'p', model: 'mystery-model' } }), false)
+  }
+})
+
+test('askImageWhen answers false when modelSelection is missing or unusable', async () => {
+  const host = whenHost({ prepare: () => ['text'] })
+  const condition = conditionFor(host)
+
+  assert.equal(await condition({}), false)
+  assert.equal(await condition({ modelSelection: undefined }), false)
+  assert.equal(await condition({ modelSelection: null }), false)
+  assert.equal(await condition({ modelSelection: {} }), false)
+  assert.equal(await condition({ modelSelection: { provider: '' } }), false)
+  assert.equal(host.state.prepareCalls.length, 0, 'no capability lookup for a missing route')
+})
+
+test('askImageWhen falls back to the unpatched resolver without prepareCall', async () => {
+  const host = whenHost({ resolve: async (provider, model) => ({ provider, id: model, inputModalities: ['text'] }) })
+  const condition = conditionFor(host)
+
+  assert.equal(await condition({ modelSelection: { provider: 'p', model: 'text-model' } }), true)
+  assert.deepEqual(host.state.resolveCalls, [['p', 'text-model']])
+})
+
+test('askImageWhen hides the tool when the host has no llm service', async () => {
+  const host = whenHost({ noLlm: true })
+  const condition = conditionFor(host)
+
+  assert.equal(await condition({ modelSelection: { provider: 'p', model: 'text-model' } }), false)
+})
+
+test('askImageWhen resolves a route once and re-queries after the cache is cleared', async () => {
+  const host = whenHost({ prepare: () => ['text'] })
+  const condition = conditionFor(host)
+  const modelSelection = { provider: 'p', model: 'text-model' }
+
+  assert.equal(await condition({ modelSelection }), true)
+  assert.equal(await condition({ modelSelection }), true)
+  assert.deepEqual(host.state.prepareCalls, [{ provider: 'p', model: 'text-model' }], 'cached: one lookup')
+
+  __routeCacheClear()
+  assert.equal(await condition({ modelSelection }), true)
+  assert.equal(host.state.prepareCalls.length, 2, 're-queried after the cache is cleared')
 })

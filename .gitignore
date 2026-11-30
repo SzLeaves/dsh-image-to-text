@@ -8,6 +8,9 @@ dist/
 # 开发期文档不进仓库（发布用 README 与 CHANGELOG 即可）
 docs/
 
+# 评审素材（REVIEW.md + 会话日志 + media），不进仓库
+.review_src/
+
 # 日志与编辑器
 *.log
 .DS_Store

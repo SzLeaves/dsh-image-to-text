@@ -1,5 +1,21 @@
 # 变更记录
 
+## [0.2.3] - 2026-11-30
+
+### 修复
+
+- `ask_image` 的可见性改由内核 `when` 条件按步判定：之前靠 `system-prompt/assemble` 瀑布里过滤 `assembly.tools`，但内核在瀑布返回后用自己的工具表覆盖该字段，过滤实际是空操作，导致模型切换后 `ask_image` 残留（多模态模型仍能看到并调用它）。
+- 修复后 `ask_image` 只在纯文本模型上出现（工具表跟随模型切换），多模态模型不再残留；切换瞬间仍由 guard 兜底拒绝。
+
+### 新增
+
+- `read_image` 的按 agent 限制：内核全局注册的 `read_image` 无法挂 `when` 条件，改为监听 `agent/created` 与 `model/selection` 事件，在纯文本模型上动态 `restrict` 隐藏它，多模态时恢复。`ask_image` 与 `read_image` 现在对同一模型严格互斥。
+- `SECTION_TEXT` 提示段与 `ask_image` 工具描述明确声明 `read_image` 对纯文本模型不可用、读图唯一入口是 `ask_image`，减少模型按旧习惯误调 `read_image` 撞 `UNKNOWN_TOOL`。
+
+### 变更
+
+- 版本号从 0.2.2 提到 0.2.3。
+
 ## [0.2.2] - 2026-11-24
 
 ### 修复

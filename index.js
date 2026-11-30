@@ -1,6 +1,7 @@
 import { Config, settingsFrom } from './lib/config.js'
 import { installAdmissionBridge } from './lib/bridge.js'
-import { installVisibility, recentDecisions } from './lib/visibility.js'
+import { askImageWhen, installVisibility, recentDecisions } from './lib/visibility.js'
+import { installReadImageRestriction } from './lib/restrict.js'
 import { createReader } from './lib/reader.js'
 import { createAskImageTool } from './lib/tool.js'
 import { SECTION_TEXT } from './lib/prompt.js'
@@ -37,11 +38,18 @@ export function apply(ctx, config) {
   const reader = createReader(ctx, getConfig)
   const tool = createAskImageTool(ctx, { getConfig, reader })
 
-  // Registered once, globally: which agents actually receive it is decided per
-  // request assembly, not here.
-  ctx.effect(() => ctx.tools.register(tool), 'image-to-text: ask_image')
+  // Registered once, globally; which agents actually see it is decided per step
+  // by the `when` condition, which answers from the step's captured model
+  // selection (ask_image exists only for text-only models). This is what makes
+  // the tool table follow model switches: the kernel resolves the conditions on
+  // every step, so a registration made here cannot go stale.
+  ctx.effect(() => ctx.tools.register(tool, { when: askImageWhen(ctx) }), 'image-to-text: ask_image')
 
   ctx.effect(() => installVisibility(ctx, { text: SECTION_TEXT }), 'image-to-text: visibility')
+
+  // read_image is the mirror: a kernel-global tool this plugin cannot attach a
+  // condition to, so its per-agent visibility follows model switches here.
+  ctx.effect(() => installReadImageRestriction(ctx), 'image-to-text: read_image restriction')
 
   // Configuration page and the model list it needs. Both are optional: a headless
   // profile still gets the tool, it just has no page.

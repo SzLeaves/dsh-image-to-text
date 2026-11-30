@@ -20,11 +20,12 @@ function response() {
   }
 }
 
-function host({ resolve, providers, catalogs, connection } = {}) {
+function host({ resolve, providers, catalogs, connection, agents } = {}) {
   const recorded = {
     effects: [],
     scopeEffects: [],
     tools: [],
+    toolOptions: [],
     guards: [],
     sections: [],
     events: [],
@@ -37,7 +38,11 @@ function host({ resolve, providers, catalogs, connection } = {}) {
 
   const original = resolve ?? (async (provider, model) => ({ provider, id: model, inputModalities: ['text'] }))
   const connectionService = connection === null ? undefined : connection ?? { requestRejection: () => undefined }
-  const services = { connection: connectionService }
+  // A minimal agent registry: installReadImageRestriction reads it to look a live
+  // agent up on model/selection events. Empty by default — agent/created and
+  // session/event never fire in these tests, so the stub is only a shape.
+  const agentsService = agents === null ? undefined : agents ?? new Map()
+  const services = { connection: connectionService, agents: agentsService }
   const modelCatalog = catalogs ?? {
     a: [
       { id: 'image-model', name: 'Image Model', inputModalities: ['text', 'image'] },
@@ -123,8 +128,9 @@ function host({ resolve, providers, catalogs, connection } = {}) {
       },
     },
     tools: {
-      register(tool) {
+      register(tool, options) {
         recorded.tools.push(tool)
+        recorded.toolOptions.push(options)
         return () => {}
       },
       guard(check) {
@@ -156,21 +162,41 @@ test('the entry declares its name and injected services', () => {
 })
 
 test('apply installs the tool, the section, the admission bridge, and the page wiring', async () => {
-  const { ctx, recorded, original } = host()
+  // Model-aware resolver: text-model is text-only, vision-model is multimodal.
+  // The `when` condition reads the unbridged capability, so this distinction is
+  // what the condition assertions below rely on.
+  const { ctx, recorded, original } = host({
+    resolve: async (provider, model) => ({ provider, id: model, inputModalities: model === 'vision-model' ? ['text', 'image'] : ['text'] }),
+  })
 
   apply(ctx, {})
 
-  assert.equal(recorded.effects.length, 3)
+  assert.equal(recorded.effects.length, 4)
   assert.equal(recorded.tools.length, 1)
   const tool = recorded.tools[0]
   assert.equal(tool.name, 'ask_image')
   assert.equal(tool.parameters.type, 'object')
   assert.equal(tool.parameters.additionalProperties, false)
 
+  // The tool is registered with the `when` condition: the second argument is an
+  // options object carrying a function that answers from a step's modelSelection.
+  const options = recorded.toolOptions[0]
+  assert.ok(options !== undefined && typeof options === 'object')
+  assert.equal(typeof options.when, 'function')
+  const condition = options.when
+  assert.equal(await condition({ modelSelection: { provider: 'p', model: 'text-model' } }), true)
+  assert.equal(await condition({ modelSelection: { provider: 'p', model: 'vision-model' } }), false)
+  assert.equal(await condition({}), false, 'a missing selection hides the tool')
+
   assert.equal(recorded.sections.length, 1)
   assert.equal(recorded.sections[0].name, SECTION_NAME)
   assert.equal(recorded.sections[0].text, '')
   assert.equal(recorded.sections[0].interpolate, false)
+
+  // The read_image restriction keeper subscribes to both lifecycle events.
+  const events = Object.fromEntries(recorded.events.map(({ event, handler }) => [event, handler]))
+  assert.equal(typeof events['agent/created'], 'function')
+  assert.equal(typeof events['session/event'], 'function')
 
   assert.notEqual(ctx.llm.resolveModelInfo, original)
   assert.deepEqual((await ctx.llm.resolveModelInfo('p', 'text-model')).inputModalities, ['text', 'image'])

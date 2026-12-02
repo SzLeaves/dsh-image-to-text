@@ -1,6 +1,7 @@
 import { Config, settingsFrom } from './lib/config.js'
 import { installAdmissionBridge } from './lib/bridge.js'
 import { askImageWhen, installVisibility, recentDecisions } from './lib/visibility.js'
+import { installReadImageVisibility } from './lib/read-image-visibility.js'
 import { createReader } from './lib/reader.js'
 import { createAskImageTool } from './lib/tool.js'
 import { SECTION_TEXT } from './lib/prompt.js'
@@ -46,10 +47,13 @@ export function apply(ctx, config) {
 
   ctx.effect(() => installVisibility(ctx, { text: SECTION_TEXT }), 'image-to-text: visibility')
 
-  // read_image is deliberately left to the kernel: it is registered globally by
-  // dsh-tool-fs and its availability is decided by the kernel's own route gate,
-  // which rejects calls from models that do not declare image input. This plugin
-  // no longer mirrors ask_image_for_llm against it.
+  // read_image is a kernel-global tool registered by dsh-tool-fs with no `when`
+  // condition. This plugin shadows it per agent with its own `when` (scoped
+  // registration on the agent's ctx), so its visibility follows each step's
+  // model selection exactly like ask_image_for_llm — text-only models never see
+  // it, multimodal models always do. installReadImageVisibility owns the sweep
+  // of already-live agents, the agent/created wiring, and the execution guard.
+  ctx.effect(() => installReadImageVisibility(ctx), 'image-to-text: read_image visibility')
 
   // Configuration page and the model list it needs. Both are optional: a headless
   // profile still gets the tool, it just has no page.

@@ -170,7 +170,7 @@ test('apply installs the tool, the section, the admission bridge, and the page w
 
   apply(ctx, {})
 
-  assert.equal(recorded.effects.length, 3)
+  assert.equal(recorded.effects.length, 4)
   assert.equal(recorded.tools.length, 1)
   const tool = recorded.tools[0]
   assert.equal(tool.name, 'ask_image_for_llm')

@@ -1,5 +1,22 @@
 # 变更记录
 
+## [0.4.0] - 2026-12-02
+
+### 新增
+
+- `read_image` 的可见性恢复按模型互斥，但与 0.2.3 的实现方式不同：不再用按 agent 的静态 `tools.restrict`（事件驱动，插件加载前已存在/重启后重放的老会话会产生陈旧状态），而是**在 agent 作用域注册 `read_image` 的遮蔽副本并带 `when` 条件**——内核 `tools.resolve` 每个 step 用该步的 `modelSelection` 对 `when` 求值，纯文本模型的工具表不含 `read_image`，多模态模型照常可见。状态无关、无陈旧状态；老会话在插件加载时由 `agents.list()` 清扫一次性修好。
+- 执行期 guard 兜底：对"判定为纯文本后、执行前切换模型"窗口内的残留 `read_image` 调用拒绝执行（多模态判定永不拒绝）。
+- 新增 `lib/read-image-visibility.js` 与 `test/read-image-visibility.test.js`（13 项）。
+
+### 变更
+
+- `read_image` 的判定与 `ask_image_for_llm` 共用同一 `isTextOnlyRoute` + 路由能力缓存（`lib/visibility.js` 现导出 `normaliseRoute`），两侧对同一路由永远不可能给出相反的可见性。
+- 0.3.0 声称"内核路由门会拒绝纯文本模型调用 `read_image`"的假设被实测推翻（`gcai-guirdc` 目录上 `deepseek-v4-flash-0731-w8a8` 的 `read_image` 调用未被拒绝，图片照常进入会话），因此本版本不再依赖该假设。
+
+### 修复
+
+- `lib/read-image-visibility.js` 的延迟重试早退判断用 `WeakSet.size`（恒为 `undefined`，判断永不生效）：改为 `pendingCount` 计数器，`llm/adapters-updated` 无待装 agent 时直接跳过清扫遍历。
+
 ## [0.3.0] - 2026-12-02
 
 ### 变更

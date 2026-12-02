@@ -38,9 +38,8 @@ function host({ resolve, providers, catalogs, connection, agents } = {}) {
 
   const original = resolve ?? (async (provider, model) => ({ provider, id: model, inputModalities: ['text'] }))
   const connectionService = connection === null ? undefined : connection ?? { requestRejection: () => undefined }
-  // A minimal agent registry: installReadImageRestriction reads it to look a live
-  // agent up on model/selection events. Empty by default — agent/created and
-  // session/event never fire in these tests, so the stub is only a shape.
+  // A minimal agent registry shape; the entry no longer subscribes to agent
+  // lifecycle events (read_image restriction is gone), so this stub is unused.
   const agentsService = agents === null ? undefined : agents ?? new Map()
   const services = { connection: connectionService, agents: agentsService }
   const modelCatalog = catalogs ?? {
@@ -171,10 +170,10 @@ test('apply installs the tool, the section, the admission bridge, and the page w
 
   apply(ctx, {})
 
-  assert.equal(recorded.effects.length, 4)
+  assert.equal(recorded.effects.length, 3)
   assert.equal(recorded.tools.length, 1)
   const tool = recorded.tools[0]
-  assert.equal(tool.name, 'ask_image')
+  assert.equal(tool.name, 'ask_image_for_llm')
   assert.equal(tool.parameters.type, 'object')
   assert.equal(tool.parameters.additionalProperties, false)
 
@@ -192,11 +191,6 @@ test('apply installs the tool, the section, the admission bridge, and the page w
   assert.equal(recorded.sections[0].name, SECTION_NAME)
   assert.equal(recorded.sections[0].text, '')
   assert.equal(recorded.sections[0].interpolate, false)
-
-  // The read_image restriction keeper subscribes to both lifecycle events.
-  const events = Object.fromEntries(recorded.events.map(({ event, handler }) => [event, handler]))
-  assert.equal(typeof events['agent/created'], 'function')
-  assert.equal(typeof events['session/event'], 'function')
 
   assert.notEqual(ctx.llm.resolveModelInfo, original)
   assert.deepEqual((await ctx.llm.resolveModelInfo('p', 'text-model')).inputModalities, ['text', 'image'])

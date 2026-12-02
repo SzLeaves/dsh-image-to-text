@@ -1,4 +1,4 @@
-// 保证 ask_image 的参数解析、失败文案和传给 reader 的上下文符合模型与宿主约定。
+// 保证 ask_image_for_llm 的参数解析、失败文案和传给 reader 的上下文符合模型与宿主约定。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -109,7 +109,7 @@ const exec = (agent, signal = undefined) => ({ agent, signal })
 
 test('the definition exposes a JSON Schema parameter object and a readable output', () => {
   const { tool } = buildTool()
-  assert.equal(tool.name, 'ask_image')
+  assert.equal(tool.name, 'ask_image_for_llm')
   assert.match(tool.description, /image-capable model/i)
   assert.equal(tool.parameters.type, 'object')
   assert.equal(tool.parameters.additionalProperties, false)

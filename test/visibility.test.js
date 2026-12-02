@@ -1,4 +1,4 @@
-// 保证 ask_image 的 when 条件与提示段只作用于纯文本模型：路由判定按
+// 保证 ask_image_for_llm 的 when 条件与提示段只作用于纯文本模型：路由判定按
 // pending→请求头→创建路由→默认模型，能力判定共享缓存且有 guard 兜底。
 // 工具表本身不再被瀑布改写（内核从自己的集合重建工具表），所以这里断言
 // 的是提示段文本的填充与 askImageWhen 的布尔判定，而不是 result.tools。
@@ -91,7 +91,7 @@ function headerAgent(model, { provider = 'provider', session = {} } = {}) {
 
 function makeAssembly() {
   return {
-    tools: [{ name: 'read_image' }, { name: 'ask_image' }, { name: 'bash' }],
+    tools: [{ name: 'read_image' }, { name: 'ask_image_for_llm' }, { name: 'bash' }],
     sections: [
       { name: SECTION_NAME, text: '' },
       { name: 'other:section', text: 'keep me' },
@@ -128,7 +128,7 @@ test('a text-only model receives the section text and the tool table is left unt
 
   assert.notEqual(result, assembly)
   assert.equal(result.tools, assembly.tools, 'the waterfall never rewrites the tool table')
-  assert.deepEqual(result.tools.map(tool => tool.name), ['read_image', 'ask_image', 'bash'])
+  assert.deepEqual(result.tools.map(tool => tool.name), ['read_image', 'ask_image_for_llm', 'bash'])
   assert.equal(result.sections[0].text, 'SECTION BODY')
   assert.equal(result.sections[1].text, 'keep me')
 
@@ -255,7 +255,7 @@ test('a failure below next() propagates and leaves the guard undecided', async (
   )
   assert.deepEqual(state.resolveCalls, [], 'no route lookup happens for a failed assembly')
 
-  const executed = { name: 'ask_image', agent }
+  const executed = { name: 'ask_image_for_llm', agent }
   assert.equal(state.guards[0](executed), undefined, 'a failed assembly does not silently hide the tool')
 })
 
@@ -325,26 +325,26 @@ test('llm/adapters-updated clears the route cache', async () => {
   assert.equal(state.resolveCalls.length, 2)
 })
 
-test('the guard allows ask_image for a text-only agent and rejects it for an image-capable one', async () => {
+test('the guard allows ask_image_for_llm for a text-only agent and rejects it for an image-capable one', async () => {
   const { state } = setup()
   const textAgent = headerAgent('text-model')
   const visionAgent = headerAgent('vision-model')
   const guard = state.guards[0]
 
-  assert.equal(guard({ name: 'ask_image', agent: textAgent }), undefined, 'unknown agents are allowed')
+  assert.equal(guard({ name: 'ask_image_for_llm', agent: textAgent }), undefined, 'unknown agents are allowed')
 
   await assemble({ state }, makeAssembly(), { agent: textAgent })
   await assemble({ state }, makeAssembly(), { agent: visionAgent })
 
-  assert.equal(guard({ name: 'ask_image', agent: textAgent }), undefined)
-  const reason = guard({ name: 'ask_image', agent: visionAgent })
+  assert.equal(guard({ name: 'ask_image_for_llm', agent: textAgent }), undefined)
+  const reason = guard({ name: 'ask_image_for_llm', agent: visionAgent })
   assert.equal(typeof reason, 'string')
   assert.match(reason, /only applies to models that cannot see images/)
   assert.match(reason, /provider\/vision-model/, 'the rejection names the route it was decided for')
 
   assert.equal(guard({ name: 'bash', agent: visionAgent }), undefined)
-  assert.equal(guard({ name: 'ask_image' }), undefined)
-  assert.equal(guard({ name: 'ask_image', agent: { session: { id: 'never-assembled' } } }), undefined)
+  assert.equal(guard({ name: 'ask_image_for_llm' }), undefined)
+  assert.equal(guard({ name: 'ask_image_for_llm', agent: { session: { id: 'never-assembled' } } }), undefined)
 })
 
 test('dispose removes the section, both listeners, and the guard', () => {

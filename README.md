@@ -3,7 +3,7 @@
 <div align="center">
 
 <p><b>Let a text-only model read images.</b><br>
-A pure-text conversation model calls an <code>ask_image</code> tool; a reader model that
+A pure-text conversation model calls an <code>ask_image_for_llm</code> tool; a reader model that
 is already registered in the same DSH — one that declares image input — answers, and the
 text comes back as the tool result.</p>
 
@@ -25,9 +25,9 @@ adapter replaces it with a placeholder line, and the model has no way to know wh
 in the picture.
 
 This plugin closes that gap with one tool. The text-only model decides when it needs
-the picture and calls `ask_image` with a `purpose` — the question to answer, the text
-to extract, the check to run. The plugin hands the image plus that purpose to a model
-that declares image input, and returns its answer as text.
+the picture and calls `ask_image_for_llm` with a `purpose` — the question to answer,
+the text to extract, the check to run. The plugin hands the image plus that purpose to
+a model that declares image input, and returns its answer as text.
 
 - **No conversion, no HTTP requests from the plugin.** The image stays inside the host:
   the plugin passes the attachment reference to the LLM service, and the selected
@@ -35,10 +35,10 @@ that declares image input, and returns its answer as text.
   provider runs.
 - **Ask only when needed.** No image is read unless the model calls the tool, and the
   question is the model's own `purpose`, not a fixed "describe this image".
-- **Works only for text-only models, strictly.** When the session model declares
-  `image` input, `ask_image` is not offered and the built-in `read_image` comes
-  back; a text-only model gets `ask_image` and never `read_image`. The two never
-  appear together for the same model.
+- **Only for text-only models, strictly.** When the session model declares
+  `image` input, `ask_image_for_llm` is not offered; the built-in `read_image`
+  stays the kernel's own business. A text-only model gets `ask_image_for_llm`;
+  the two never appear together for the same model.
 - **One extra round trip.** Reading a picture is one more model call with one more
   tool round trip, billed to the reader provider.
 
@@ -90,8 +90,8 @@ ln -sfn ~/.dsh/profiles/<profile>/node_modules/@deepseek-ai/schemastery \
 A tarball install has no such problem: the real copy lives under the profile's
 `node_modules`, whose parent already holds `@deepseek-ai/schemastery`.
 
-After installing or reloading, `ask_image` appears in sessions whose current model is
-text-only.
+After installing or reloading, `ask_image_for_llm` appears in sessions whose current
+model is text-only.
 
 ## Configuration
 
@@ -110,14 +110,14 @@ and lists only models that declare image input.
 | `maxChars` | `8000` | Character cap for one reading. Over the cap it is cut with a `…[truncated]` marker; values below 1 or invalid use `8000`, above `100000` use `100000`. When the cap is too small to hold the marker the text is cut hard. |
 | `timeoutSeconds` | `180` | Deadline for one reading, read on every call. Values below 1 or invalid use `180`, cap `3600`. |
 | `bridgeAdmission` | `true` | Declares image support to prompt admission so a text-only model can take an image into the session as a placeholder. Turning it off usually means image messages get rejected; for troubleshooting only. Read once at load time — reload the plugin to change it. |
-| `pathImport` | `true` | Lets `ask_image` read a file on disk via the `path` argument (e.g. a slide the model just rendered). Off means only images already in the session. |
+| `pathImport` | `true` | Lets `ask_image_for_llm` read a file on disk via the `path` argument (e.g. a slide the model just rendered). Off means only images already in the session. |
 | `cacheEntries` | `200` | How many readings are kept in process memory; `0` disables caching, cap `5000`. |
 
 `settingsFrom()` unwraps the volatile references the settings page writes, so a saved
 change is used by the next reading. The cache key includes the prompt and `maxChars`,
 so editing either never hits stale results.
 
-## Using `ask_image`
+## Using `ask_image_for_llm`
 
 One tool, all arguments optional:
 
@@ -150,31 +150,31 @@ truncated.
 
 ## Only for text-only models
 
-`ask_image` and the built-in `read_image` are mutually exclusive for any given
+`ask_image_for_llm` and the built-in `read_image` are mutually exclusive for any given
 model: exactly one of them is ever visible, decided per step by the current model.
 
 - A model whose `inputModalities` are present and do not include `image` is
-  text-only. It sees `ask_image` (and never `read_image`), and the usage paragraph
-  is filled into the system prompt.
+  text-only. It sees `ask_image_for_llm` (and not `read_image`), and the usage
+  paragraph is filled into the system prompt.
 - A model whose `inputModalities` include `image` can see images. It sees the
-  built-in `read_image` (and never `ask_image`), and the paragraph stays empty.
+  built-in `read_image` (and not `ask_image_for_llm`), and the paragraph stays empty.
 - A declaration that is missing, empty, or whose lookup failed is treated as able
-  to see images, so `ask_image` is not offered — a model with no declaration is not
-  assumed to need it.
+  to see images, so `ask_image_for_llm` is not offered — a model with no declaration
+  is not assumed to need it.
 
 How the exclusion is enforced:
 
-- `ask_image` is registered with a `when` condition. The kernel evaluates it on
-  every step with that step's captured `modelSelection`, and the condition answers
+- `ask_image_for_llm` is registered with a `when` condition. The kernel evaluates it
+  on every step with that step's captured `modelSelection`, and the condition answers
   from the same capability lookup the assembly uses. The tool's presence therefore
   follows model switches with no registration churn — filtering an assembled tool
   table would not work, because the kernel rebuilds the tool list from its own
   collection after the assembly waterfall returns.
-- `read_image` is a kernel-global tool this plugin cannot attach a condition to,
-  so it is hidden per agent with a scoped `tools.restrict({ deny: [...] })`. The
-  restriction tracks the agent's model: it is applied when the agent is created
-  with a text-only route and flipped on every `model/selection` event. Both halves
-  share one capability cache, so the exclusion can never disagree with itself.
+- `read_image` is left to the kernel: it is a kernel-global tool whose availability
+  the kernel itself decides. Its route gate rejects a call from a model that does not
+  declare image input, and prompt admission rejects an image message for such a model,
+  so a text-only model cannot actually read an image through it. This plugin does not
+  mirror `ask_image_for_llm` against it.
 - `tools.guard` stays as the last line of defense: a call decided under a text-only
   model can still be queued when the model switches before it executes, and the
   guard denies it instead of spending a reader request.
@@ -209,8 +209,8 @@ tool error; there is no automatic retry on another model.
 
 ## When things fail
 
-A failed reading affects only that one `ask_image` call; the session keeps going. The
-conversation model gets an English error it can retry or explain from:
+A failed reading affects only that one `ask_image_for_llm` call; the session keeps
+going. The conversation model gets an English error it can retry or explain from:
 
 - No reader model available, or `fixed` points at a model that does not exist.
 - `fixed` points at a model that is explicitly text-only.
@@ -245,14 +245,14 @@ so the model does not need to understand internal error codes.
 ## Known limitations
 
 - Every reading is one extra round trip versus seeing the image directly.
-- The main model may not call `ask_image` at all, especially without a clear question or
-  when it thinks it already knows the answer; the plugin can only guide via the tool
-  description and the prompt section.
+- The main model may not call `ask_image_for_llm` at all, especially without a clear
+  question or when it thinks it already knows the answer; the plugin can only guide via
+  the tool description and the prompt section.
 - The tool's kernel deadline is a fixed `3615` seconds (the reader timeout cap plus
   15 seconds). The reading's own deadline comes from `timeoutSeconds`, which is read on
   every call, so changing it takes effect on the next reading.
 - A model with a missing modality declaration is treated as able to see images, so it
-  never gets `ask_image`; if it is really text-only, that is a limitation of the
+  never gets `ask_image_for_llm`; if it is really text-only, that is a limitation of the
   declaration.
 - One image per call; the `image` selector works on the session's visible messages and
   the error lists at most the 20 most recent tags.
@@ -262,10 +262,9 @@ so the model does not need to understand internal error codes.
 - The settings page's dropdown lists only models that declare image input; a model with
   unknown modality is not listed but can still be written into the config and used in
   `fixed` mode.
-- `read_image` is hidden per agent while the agent's model is text-only. Because
-  the kernel tool cannot carry a `when` condition, the hide is a scoped
-  `tools.restrict` tracked across `model/selection` events; a tool named
-  `read_image` registered by another plugin would be hidden the same way.
+- `read_image` is untouched: it stays a kernel-global tool whose availability the
+  kernel itself decides, and a text-only model that calls it anyway is rejected by the
+  kernel's route gate (the model does not declare image input).
 
 ## Development
 

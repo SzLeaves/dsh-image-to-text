@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
       summaryFixed: '读图模型：{provider} / {model}',
       summaryNoProvider: '未指定提供方',
       summaryUnavailable: '读图设置未加载',
-      summaryWhat: '纯文本模型的读图通道：模型调用 ask_image，由已声明支持图片的模型读图并返回文字。',
+      summaryWhat: '纯文本模型的读图通道：模型调用 ask_image_for_llm，由已声明支持图片的模型读图并返回文字。',
       loading: '正在读取设置…',
       unavailable: '该插件当前未加载，暂时无法配置。',
       readOnly: '本部署的设置为只读，无法保存。',
@@ -82,7 +82,7 @@ window.__ModuleLoader__.load({
       summaryNoProvider: 'no provider',
       summaryUnavailable: 'Image reading settings are not loaded',
       summaryWhat:
-        'How a text-only model reads images: it calls ask_image and a model that declares image input returns the text.',
+        'How a text-only model reads images: it calls ask_image_for_llm and a model that declares image input returns the text.',
       loading: 'Loading settings…',
       unavailable: 'This plugin is not loaded, so it cannot be configured right now.',
       readOnly: 'This deployment stores settings read-only, so nothing can be saved.',
